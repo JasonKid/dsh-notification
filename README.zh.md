@@ -8,7 +8,7 @@ DeepSeek Harness Web GUI 的桌面通知插件。当会话结束一轮任务时�
 host:   notification 投影（最近一轮的原因/正文/工具名） --session/projection--> 浏览器
 client: 会话列表完成提醒（实时、去重）+ 持久化设置
         -> 权限 + 当前会话可见性门控
-        -> new Notification("DSH 已完成", { body: "部署完成" })
+        -> new Notification("工作区名称", { body: "部署完成" })
 ```
 
 ## 安装
@@ -58,7 +58,9 @@ Host 侧可调参数在 `cordis.yml` 的插件行上：
 ## 权限边界
 
 - host 侧对会话日志做纯投影折叠（轮次原因、有界的回复文本、工具名），由投影通道交付给浏览器；插件不写日志，不注册面向模型的工具。
+- 投影还携带当前打开的轮次（`activeTurn`），让 client 能区分懒加载的历史基线与已观察到 running 的新完成。
 - client 侧监听会话列表的完成提醒（运行时已计算的"未选中会话已完成"实时去重信号），仅在用户授予 Notification 权限后弹通知。
+- 会话触发的通知使用其所属工作区的当前名称作为标题、触发轮次的回复文本作为正文；没有 Workspace 服务的旧版客户端回退为会话目录名。
 - 规则匹配在 client 侧针对投影内容进行；回复正文不超过 `maxBodyChars`。
 
 ## 开发

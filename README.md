@@ -8,7 +8,7 @@ No harness change is needed: the host contributes a session projection (a bounde
 host:  notification projection (last turn's reason/text/tools) --session/projection--> browser
 client: session list completion reminder (live, dedup) + persisted settings
         -> permission + current-session visibility gate
-        -> new Notification("DSH finished", { body: "deploy done" })
+        -> new Notification("workspace name", { body: "deploy done" })
 ```
 
 ## Install
@@ -58,7 +58,9 @@ Host-side tunables live on the plugin row in `cordis.yml`:
 ## Permission boundary
 
 - The host folds a pure projection over the session log (turn reason, bounded reply text, tool names) and the projection seam delivers it to the browser; the plugin writes nothing to the log and registers no model-facing tools.
+- The projection also carries the currently open turn (`activeTurn`), allowing the client to distinguish a lazy historical baseline from a completion it observed running.
 - The client watches the session list's completion reminder (a live "finished while not selected" edge the runtime already computes) and shows a notification only when the user has granted Notification permission.
+- A session-triggered notification uses its owning workspace's current title and the triggering turn's reply text. Older clients without the Workspace service fall back to the session directory basename.
 - Rule matching runs client-side against the projected content; the reply body never exceeds `maxBodyChars`.
 
 ## Development
