@@ -26,7 +26,9 @@ import {
   pendingTitleKey,
   shouldShow,
   titleKey,
+  workspaceTitleFor,
   type NotificationCreationResult,
+  type WorkspaceTitleRow,
 } from './notifier.ts'
 
 /** Required services: the session list, slots, and locale. */
@@ -37,6 +39,11 @@ interface SessionsListFace {
   readonly list: { getSnapshot(): NotificationSessionListState; subscribe(listener: () => void): () => void }
 }
 
+/** Optional Workspace service: absent on older client assemblies. */
+interface WorkspacesFace {
+  readonly list: { getSnapshot(): { readonly items: readonly WorkspaceTitleRow[] } }
+}
+
 type SessionId = string
 
 /** Session list row fields shared by the 0.1.1 Runtime and 0.1.2 Controller. */
@@ -45,6 +52,8 @@ interface NotificationSessionSummary {
   readonly origin?: string
   readonly title?: string
   readonly displayTitle?: string
+  readonly cwd?: string
+  readonly running?: boolean
   /** 0.1.1 carries pending status on the row itself. */
   readonly pendingInteraction?: PendingKind
   readonly projectionValues?: {
@@ -92,6 +101,7 @@ export function apply(ctx: ClientContext): void {
   // different `sessions` Context member, and the two collide in this
   // single-program build.
   const sessions = ctx.get('sessions') as unknown as SessionsListFace
+  const workspaces = ctx.get('workspaces') as unknown as WorkspacesFace | undefined
   const uiSession = ctx.get('uiSession') as unknown as UiSessionFace | undefined
   const slots = (ctx as unknown as { slots: SlotsFace }).slots
   const settings: SnapshotStore<NotificationSettings> = createNotificationSettingsStore()
@@ -124,12 +134,13 @@ export function apply(ctx: ClientContext): void {
   // Completion runner: the host projection's turn is monotonic per session,
   // so an advance past the last-observed turn IS a freshly completed turn with
   // its own correct body — no race with the session-status frame. The first
-  // observation seeds the baseline (history is never re-notified), and a
-  // reconnect re-seeds so a completion that happened while disconnected
-  // never fires.
+  // concrete value normally seeds history; activeTurn identifies a completion
+  // for a session this connection already saw running. Reconnect re-seeds both
+  // observations so a completion that happened while disconnected never fires.
   ctx.effect(() => {
     const observedTurn = new Map<string, number>()
-    const reseed = (): void => { observedTurn.clear() }
+    const observedRunning = new Set<string>()
+    const reseed = (): void => { observedTurn.clear(); observedRunning.clear() }
     const stopReset = ctx.on('connection/reset', reseed)
     const off = sessions.list.subscribe(() => {
       const state = sessions.list.getSnapshot()
@@ -138,8 +149,13 @@ export function apply(ctx: ClientContext): void {
         const summary = state.byId[id]
         if (summary === undefined) continue
         const projection = summary.projectionValues?.notification
-        const { nextTurn, fresh } = projectionAdvance(observedTurn.get(id), projection)
+        if (summary.running === true) observedRunning.add(id)
+        const { nextTurn, fresh } = projectionAdvance(observedTurn.get(id), projection, {
+          observedRunning: observedRunning.has(id),
+        })
+        if (nextTurn === undefined) continue
         observedTurn.set(id, nextTurn)
+        observedRunning.delete(id)
         if (!fresh) continue
         const plan = notificationFor(summary.id, summary.origin, summary.title, projection, current)
         if (plan === null) {
@@ -155,7 +171,12 @@ export function apply(ctx: ClientContext): void {
         )
         if (showIt) {
           show(
-            t(titleKey(plan.reason)),
+            workspaceTitleFor(
+              summary.id,
+              summary.cwd,
+              workspaces?.list.getSnapshot().items,
+              t(titleKey(plan.reason)),
+            ),
             bodyText(plan.body, t('notify.emptyBody')),
             plan.tag,
             current.requireInteraction,
@@ -165,6 +186,9 @@ export function apply(ctx: ClientContext): void {
       const live = new Set(state.ids)
       for (const id of [...observedTurn.keys()]) {
         if (!live.has(id)) observedTurn.delete(id)
+      }
+      for (const id of [...observedRunning]) {
+        if (!live.has(id)) observedRunning.delete(id)
       }
     })
     return () => { off(); stopReset() }
@@ -222,7 +246,12 @@ export function apply(ctx: ClientContext): void {
         const showIt = shouldShow(permission, current.backgroundOnly, document.hidden, id, state.current)
         if (showIt) {
           show(
-            t(pendingTitleKey(plan.kind)),
+            workspaceTitleFor(
+              summary.id,
+              summary.cwd,
+              workspaces?.list.getSnapshot().items,
+              t(pendingTitleKey(plan.kind)),
+            ),
             bodyText(plan.body, t('notify.pendingBody')),
             plan.tag,
             current.requireInteraction,

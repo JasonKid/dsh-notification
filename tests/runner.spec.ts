@@ -27,12 +27,12 @@ function settings(overrides: Partial<NotificationSettings> = {}): NotificationSe
 
 describe('notificationFor', () => {
   it('skips subagent sessions', () => {
-    const plan = notificationFor('s1', 'subagent', 'title', { turn: 1, reason: 'completed', body: 'done', tools: [] }, settings())
+    const plan = notificationFor('s1', 'subagent', 'title', { turn: 1, reason: 'completed', body: 'done', tools: [], activeTurn: 0 }, settings())
     expect(plan).toBeNull()
   })
 
   it('uses the projection reason and body when present', () => {
-    const plan = notificationFor('s1', undefined, 'Deploy', { turn: 3, reason: 'error', body: 'boom', tools: ['bash'] }, settings())
+    const plan = notificationFor('s1', undefined, 'Deploy', { turn: 3, reason: 'error', body: 'boom', tools: ['bash'], activeTurn: 0 }, settings())
     expect(plan).toEqual({ reason: 'error', body: 'boom', tag: 'dsh-notification-s1-3' })
   })
 
@@ -42,17 +42,17 @@ describe('notificationFor', () => {
   })
 
   it('skips unknown projection reasons', () => {
-    const plan = notificationFor('s1', undefined, 'title', { turn: 1, reason: 'interrupted', body: '', tools: [] }, settings())
+    const plan = notificationFor('s1', undefined, 'title', { turn: 1, reason: 'interrupted', body: '', tools: [], activeTurn: 0 }, settings())
     expect(plan).toBeNull()
   })
 
   it('honors the outcome toggle for the projected reason', () => {
-    const plan = notificationFor('s1', undefined, 'title', { turn: 1, reason: 'error', body: 'boom', tools: [] }, settings({ notifyError: false }))
+    const plan = notificationFor('s1', undefined, 'title', { turn: 1, reason: 'error', body: 'boom', tools: [], activeTurn: 0 }, settings({ notifyError: false }))
     expect(plan).toBeNull()
   })
 
   it('applies rules over title, body, and tools', () => {
-    const item = { title: 'Deploy', projection: { turn: 1, reason: 'completed' as const, body: 'preview build', tools: [] } }
+    const item = { title: 'Deploy', projection: { turn: 1, reason: 'completed' as const, body: 'preview build', tools: [], activeTurn: 0 } }
     const exclude = settings({ rules: [{ id: 'r1', enabled: true, mode: 'exclude', pattern: 'preview', isRegex: false, caseSensitive: false }] })
     expect(notificationFor('s1', undefined, item.title, item.projection, exclude)).toBeNull()
     const include = settings({ rules: [{ id: 'r2', enabled: true, mode: 'include', pattern: 'Deploy', isRegex: false, caseSensitive: false }] })
@@ -60,7 +60,7 @@ describe('notificationFor', () => {
   })
 
   it('respects the master switch', () => {
-    const plan = notificationFor('s1', undefined, 'title', { turn: 1, reason: 'completed', body: 'done', tools: [] }, settings({ enabled: false }))
+    const plan = notificationFor('s1', undefined, 'title', { turn: 1, reason: 'completed', body: 'done', tools: [], activeTurn: 0 }, settings({ enabled: false }))
     expect(plan).toBeNull()
   })
 })
@@ -94,17 +94,36 @@ describe('pendingNotificationFor', () => {
 
 describe('projectionAdvance', () => {
   it('seeds on first observation without firing', () => {
-    const seeded = projectionAdvance(undefined, { turn: 5, reason: 'completed', body: 'old', tools: [] })
+    const seeded = projectionAdvance(undefined, { turn: 5, reason: 'completed', body: 'old', tools: [], activeTurn: 0 })
     expect(seeded).toEqual({ nextTurn: 5, fresh: false })
   })
 
   it('fires only when the projection turn advances', () => {
-    expect(projectionAdvance(5, { turn: 6, reason: 'completed', body: 'new', tools: [] })).toEqual({ nextTurn: 6, fresh: true })
-    expect(projectionAdvance(6, { turn: 6, reason: 'completed', body: 'new', tools: [] })).toEqual({ nextTurn: 6, fresh: false })
+    expect(projectionAdvance(5, { turn: 6, reason: 'completed', body: 'new', tools: [], activeTurn: 0 })).toEqual({ nextTurn: 6, fresh: true })
+    expect(projectionAdvance(6, { turn: 6, reason: 'completed', body: 'new', tools: [], activeTurn: 0 })).toEqual({ nextTurn: 6, fresh: false })
   })
 
-  it('treats an absent projection as turn 0', () => {
-    expect(projectionAdvance(undefined, undefined)).toEqual({ nextTurn: 0, fresh: false })
-    expect(projectionAdvance(0, { turn: 1, reason: 'completed', body: 'first', tools: [] })).toEqual({ nextTurn: 1, fresh: true })
+  it('leaves the baseline unset while the projection is absent', () => {
+    expect(projectionAdvance(undefined, undefined)).toEqual({ nextTurn: undefined, fresh: false })
+    expect(projectionAdvance(undefined, { turn: 5, reason: 'completed', body: 'history', tools: [], activeTurn: 0 }))
+      .toEqual({ nextTurn: 5, fresh: false })
+    expect(projectionAdvance(0, { turn: 1, reason: 'completed', body: 'first', tools: [], activeTurn: 0 })).toEqual({ nextTurn: 1, fresh: true })
+  })
+
+  it('does not manufacture a completion when a projection temporarily disappears', () => {
+    expect(projectionAdvance(4, undefined)).toEqual({ nextTurn: 4, fresh: false })
+    expect(projectionAdvance(4, { turn: 4, reason: 'completed', body: 'same', tools: [], activeTurn: 0 }))
+      .toEqual({ nextTurn: 4, fresh: false })
+  })
+
+  it('distinguishes a watched completion from a late historical baseline', () => {
+    const historical = { turn: 5, reason: 'completed', body: 'old', tools: [], activeTurn: 6 }
+    expect(projectionAdvance(undefined, historical, { observedRunning: true }))
+      .toEqual({ nextTurn: 5, fresh: false })
+    const completed = { ...historical, activeTurn: 0 }
+    expect(projectionAdvance(undefined, completed, { observedRunning: true }))
+      .toEqual({ nextTurn: 5, fresh: true })
+    expect(projectionAdvance(undefined, completed, { observedRunning: false }))
+      .toEqual({ nextTurn: 5, fresh: false })
   })
 })

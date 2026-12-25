@@ -10,23 +10,38 @@ import type { NotificationProjectionValue, NotificationReason, NotificationSetti
 import { asReason, pendingReasonEnabled, ruleSubject, rulesAllow, shouldNotify } from './decision.ts'
 import { notificationTag, pendingNotificationTag } from './notifier.ts'
 
+/** Live activity surrounding one projection observation. */
+export interface ProjectionActivity {
+  /** A running frame was observed in this connection before a concrete projection arrived. */
+  readonly observedRunning: boolean
+}
+
 /**
- * Fold one session's projection-turn observation: the first observation seeds
- * the baseline (never fires), and any later advance means the host projection
- * has landed for a NEW completed turn — the fresh value to notify with. Firing
- * on the projection advance (not on a running edge) removes the race between
- * the status frame and the projection frame, so the notification body is
- * always the turn that just completed.
- * @param prevTurn - the turn last observed for the session (undefined = seed).
- * @param projection - the current host projection value (absent = turn 0).
- * @returns the next observed turn and whether it advanced past the previous.
+ * Fold one session's projection-turn observation: the first concrete value
+ * normally seeds the baseline (never fires), and any later advance means the
+ * host projection has landed for a NEW completed turn. One exception covers a
+ * session this connection already saw running: its first concrete positive
+ * turn is fresh only when the Host also reports activeTurn=0 (no open turn).
+ * A historical baseline loaded during a newer open turn carries that open turn
+ * in activeTurn and therefore seeds silently. An absent projection leaves the
+ * baseline untouched: it means "not loaded", not turn 0, so idle history never
+ * fires.
+ * @param prevTurn - the turn last observed for the session (undefined = no concrete value yet).
+ * @param projection - the current host projection value (absent = not loaded).
+ * @param activity - running evidence observed within this connection generation.
+ * @returns the turn baseline to commit (if any) and whether it is a fresh completion.
  */
 export function projectionAdvance(
   prevTurn: number | undefined,
   projection: NotificationProjectionValue | undefined,
-): { nextTurn: number; fresh: boolean } {
-  const turn = projection?.turn ?? 0
-  return { nextTurn: turn, fresh: prevTurn !== undefined && turn > prevTurn }
+  activity: ProjectionActivity = { observedRunning: false },
+): { nextTurn: number | undefined; fresh: boolean } {
+  if (projection === undefined) return { nextTurn: prevTurn, fresh: false }
+  const turn = projection.turn
+  const fresh = prevTurn !== undefined
+    ? turn > prevTurn
+    : turn > 0 && activity.observedRunning && projection.activeTurn === 0
+  return { nextTurn: turn, fresh }
 }
 
 /** A decided notification ready to surface. */

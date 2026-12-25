@@ -11,6 +11,7 @@ import {
   pendingTitleKey,
   shouldShow,
   titleKey,
+  workspaceTitleFor,
 } from '../src/client/notifier.ts'
 
 describe('titleKey', () => {
@@ -30,6 +31,36 @@ describe('bodyText', () => {
 
   it('falls back when the reply is empty', () => {
     expect(bodyText('   ', 'fallback')).toBe('fallback')
+  })
+})
+
+describe('workspaceTitleFor', () => {
+  const workspaces = [
+    { title: 'Other workspace', sessionIds: ['other'] },
+    { title: 'Notification workspace', sessionIds: ['session-1', 'session-2'] },
+  ]
+
+  it('uses the workspace that owns the triggering session', () => {
+    expect(workspaceTitleFor('session-2', '/tmp/not-the-title', workspaces, 'fallback'))
+      .toBe('Notification workspace')
+  })
+
+  it('reads the latest supplied workspace title after a rename', () => {
+    const renamed = [{ title: 'Renamed workspace', sessionIds: ['session-1'] }]
+    expect(workspaceTitleFor('session-1', '/tmp/old-name', renamed, 'fallback')).toBe('Renamed workspace')
+  })
+
+  it('falls back to the session directory basename on older clients', () => {
+    expect(workspaceTitleFor('session-1', '/work/dsh-notification', undefined, 'fallback'))
+      .toBe('dsh-notification')
+    expect(workspaceTitleFor('session-1', 'C:\\work\\dsh-notification', [], 'fallback'))
+      .toBe('dsh-notification')
+  })
+
+  it('keeps the localized reason when no workspace identity is available', () => {
+    expect(workspaceTitleFor('session-1', undefined, [], 'DSH finished')).toBe('DSH finished')
+    expect(workspaceTitleFor('session-1', undefined, [{ title: ' ', sessionIds: ['session-1'] }], 'DSH finished'))
+      .toBe('DSH finished')
   })
 })
 

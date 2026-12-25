@@ -31,6 +31,33 @@ export function bodyText(body: string, emptyBody: string): string {
   return trimmed === '' ? emptyBody : trimmed
 }
 
+/** The workspace fields needed to title one session's notification. */
+export interface WorkspaceTitleRow {
+  readonly title: string
+  readonly sessionIds: readonly string[]
+}
+
+/**
+ * Resolve the workspace that owns the triggering session, independently of
+ * which workspace is currently selected. Older client assemblies without the
+ * Workspace service fall back to the session directory basename, then to the
+ * original localized reason title.
+ */
+export function workspaceTitleFor(
+  sessionId: string,
+  cwd: string | undefined,
+  workspaces: readonly WorkspaceTitleRow[] | undefined,
+  fallback: string,
+): string {
+  const title = workspaces?.find(workspace => workspace.sessionIds.includes(sessionId))?.title
+  if (title !== undefined && title.trim() !== '') return title
+  if (cwd !== undefined && cwd !== '') {
+    const basename = cwd.split(/[\\/]/).filter(part => part !== '').at(-1)
+    return basename ?? cwd
+  }
+  return fallback
+}
+
 /**
  * Whether a completion should surface a desktop notification, given the browser
  * permission, the background-only preference, page visibility, and whether

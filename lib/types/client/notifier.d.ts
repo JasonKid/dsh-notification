@@ -10,6 +10,18 @@ export declare function titleKey(reason: NotificationReason): 'notify.titleCompl
 export declare function pendingTitleKey(kind: PendingKind): 'notify.titleApproval' | 'notify.titleQuestion' | 'notify.titlePlanReview';
 /** The notification body: the reply snippet, or the empty-body fallback. */
 export declare function bodyText(body: string, emptyBody: string): string;
+/** The workspace fields needed to title one session's notification. */
+export interface WorkspaceTitleRow {
+    readonly title: string;
+    readonly sessionIds: readonly string[];
+}
+/**
+ * Resolve the workspace that owns the triggering session, independently of
+ * which workspace is currently selected. Older client assemblies without the
+ * Workspace service fall back to the session directory basename, then to the
+ * original localized reason title.
+ */
+export declare function workspaceTitleFor(sessionId: string, cwd: string | undefined, workspaces: readonly WorkspaceTitleRow[] | undefined, fallback: string): string;
 /**
  * Whether a completion should surface a desktop notification, given the browser
  * permission, the background-only preference, page visibility, and whether
