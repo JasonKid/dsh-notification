@@ -35,7 +35,7 @@ describe('dsh-notification host composition', () => {
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     const registry = ctx.get('sessionProjections') as SessionProjectionRegistry
-    expect(registry.snapshot(session).values.notification).toEqual({ turn: 1, reason: 'completed', body: 'deploy done', tools: ['bash'] })
+    expect(registry.snapshot(session).values.notification).toEqual({ turn: 1, reason: 'completed', body: 'deploy done', tools: ['bash'], activeTurn: 0 })
 
     await fiber.dispose()
     expect(registry.snapshot(session).values.notification).toBeUndefined()
@@ -46,4 +46,3 @@ describe('dsh-notification host composition', () => {
     expect(() => plugin.Config({ maxBodyChars: 0 })).toThrow()
   })
 })
-

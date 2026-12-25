@@ -9,7 +9,7 @@
 import { z } from 'zod'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { NotificationProjectionState, NotificationProjectionValue } from './contract.ts'
+import type { NotificationProjectionState, NotificationProjectionValue, NotificationTurnSummary } from './contract.ts'
 import type { ResolvedConfig } from './types.ts'
 
 export type { NotificationProjectionState } from './contract.ts'
@@ -20,6 +20,7 @@ export const EMPTY_PROJECTION: NotificationProjectionValue = Object.freeze({
   reason: '',
   body: '',
   tools: Object.freeze([]) as readonly string[],
+  activeTurn: 0,
 })
 
 /**
@@ -49,7 +50,11 @@ export function applyProjectionEvent(
 ): NotificationProjectionState {
   switch (event.type) {
     case 'turn/start':
-      return { ...state, openTurn: { turn: event.data.turn, text: '', tools: [] } }
+      return {
+        ...state,
+        openTurn: { turn: event.data.turn, text: '', tools: [] },
+        wire: { ...state.wire, activeTurn: event.data.turn },
+      }
     case 'assistant/message': {
       const open = state.openTurn
       if (open === null || open.turn !== event.data.turn) return state
@@ -70,14 +75,16 @@ export function applyProjectionEvent(
     case 'turn/end': {
       const open = state.openTurn
       if (open === null || open.turn !== event.data.turn) return state
+      const last: NotificationTurnSummary = {
+        turn: event.data.turn,
+        reason: event.data.reason.kind,
+        body: open.text.trim(),
+        tools: open.tools,
+      }
       return {
         openTurn: null,
-        last: {
-          turn: event.data.turn,
-          reason: event.data.reason.kind,
-          body: open.text.trim(),
-          tools: open.tools,
-        },
+        last,
+        wire: { ...last, activeTurn: 0 },
       }
     }
     default:
@@ -94,11 +101,14 @@ export function notificationProjection(config: ResolvedConfig):
 Omit<ProjectionDefinition<'notification', NotificationProjectionState>, 'wire'> & {
   wire: NonNullable<ProjectionDefinition<'notification', NotificationProjectionState>['wire']>
 } {
-  const viewSchema = z.object({
+  const summarySchema = z.object({
     turn: z.number().int().nonnegative(),
     reason: z.string(),
     body: z.string(),
     tools: z.array(z.string()),
+  }).strict()
+  const viewSchema = summarySchema.extend({
+    activeTurn: z.number().int().nonnegative(),
   }).strict()
   return {
     key: 'notification',
@@ -108,14 +118,15 @@ Omit<ProjectionDefinition<'notification', NotificationProjectionState>, 'wire'> 
         text: z.string(),
         tools: z.array(z.string()),
       }).strict().nullable(),
-      last: viewSchema.nullable(),
+      last: summarySchema.nullable(),
+      wire: viewSchema,
     }).strict(),
-    init: () => ({ openTurn: null, last: null }),
+    init: () => ({ openTurn: null, last: null, wire: EMPTY_PROJECTION }),
     apply: (state, event) => applyProjectionEvent(state, event, config.maxBodyChars),
     wire: {
       viewSchema,
-      view: state => state.last ?? EMPTY_PROJECTION,
+      view: state => state.wire,
     },
-    stateVersion: 1,
+    stateVersion: 2,
   }
 }

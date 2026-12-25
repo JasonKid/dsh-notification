@@ -7,7 +7,7 @@ import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent, SessionEventMap, SessionEventType } from '@deepseek-ai/dsh-session'
 import { describe, expect, it } from 'vitest'
 import type { NotificationProjectionValue } from '../src/contract.ts'
-import { EMPTY_PROJECTION, applyProjectionEvent, boundText, notificationProjection, type NotificationProjectionState } from '../src/projection.ts'
+import { EMPTY_PROJECTION, applyProjectionEvent, boundText, notificationProjection } from '../src/projection.ts'
 import type { ResolvedConfig } from '../src/types.ts'
 
 function evt<K extends SessionEventType>(type: K, data: SessionEventMap[K]): SessionEvent<K> {
@@ -31,9 +31,10 @@ function config(overrides: Partial<ResolvedConfig> = {}): ResolvedConfig {
 }
 
 function fold(events: readonly SessionEvent[], cfg: ResolvedConfig): NotificationProjectionValue {
-  let state: NotificationProjectionState = { openTurn: null, last: null }
+  const definition = notificationProjection(cfg)
+  let state = definition.init()
   for (const event of events) state = applyProjectionEvent(state, event, cfg.maxBodyChars)
-  return notificationProjection(cfg).wire!.view(state)
+  return definition.wire!.view(state)
 }
 
 describe('boundText', () => {
@@ -57,12 +58,31 @@ describe('applyProjectionEvent', () => {
       toolCall(1, 'edit'),
       evt('turn/end', { turn: 1, reason: { kind: 'completed' } }),
     ], config())
-    expect(value).toEqual({ turn: 1, reason: 'completed', body: 'deploy done', tools: ['bash', 'edit'] })
+    expect(value).toEqual({ turn: 1, reason: 'completed', body: 'deploy done', tools: ['bash', 'edit'], activeTurn: 0 })
   })
 
   it('reports the empty view before any completion', () => {
     expect(fold([], config())).toEqual(EMPTY_PROJECTION)
-    expect(fold([evt('turn/start', { turn: 1 }), assistant(1, 'hi')], config())).toEqual(EMPTY_PROJECTION)
+    expect(fold([evt('turn/start', { turn: 1 }), assistant(1, 'hi')], config()))
+      .toEqual({ ...EMPTY_PROJECTION, activeTurn: 1 })
+  })
+
+  it('separates the open turn from the last reply and keeps the wire reference stable', () => {
+    const definition = notificationProjection(config())
+    let state = definition.init()
+    for (const event of [
+      evt('turn/start', { turn: 3 }),
+      assistant(3, 'old reply'),
+      evt('turn/end', { turn: 3, reason: { kind: 'completed' } }),
+      evt('turn/start', { turn: 4 }),
+    ]) state = applyProjectionEvent(state, event, config().maxBodyChars)
+    const running = definition.wire!.view(state)
+    expect(running).toMatchObject({ turn: 3, body: 'old reply', activeTurn: 4 })
+
+    state = applyProjectionEvent(state, assistant(4, 'new reply'), config().maxBodyChars)
+    expect(definition.wire!.view(state)).toBe(running)
+    state = applyProjectionEvent(state, evt('turn/end', { turn: 4, reason: { kind: 'completed' } }), config().maxBodyChars)
+    expect(definition.wire!.view(state)).toMatchObject({ turn: 4, body: 'new reply', activeTurn: 0 })
   })
 
   it('bounds the reply text to the configured budget', () => {
@@ -94,8 +114,8 @@ describe('applyProjectionEvent', () => {
   it('carries a stateVersion and key on the definition', () => {
     const def = notificationProjection(config())
     expect(def.key).toBe('notification')
-    expect(def.stateVersion).toBe(1)
-    expect(def.stateSchema.parse({ openTurn: null, last: null })).toEqual({ openTurn: null, last: null })
+    expect(def.stateVersion).toBe(2)
+    expect(def.stateSchema.parse(def.init())).toEqual(def.init())
     expect(def.wire?.viewSchema.parse(EMPTY_PROJECTION)).toEqual(EMPTY_PROJECTION)
   })
 })

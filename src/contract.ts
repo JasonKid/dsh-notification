@@ -14,12 +14,8 @@ export type NotificationReason = 'completed' | 'error' | 'aborted' | 'blocked' |
 /** A live user interaction currently blocking a session. */
 export type PendingKind = 'approval' | 'question' | 'plan-review'
 
-/**
- * The host projection's wire payload: a bounded summary of the session's last
- * completed turn. The client reads this key off the session list's
- * `projectionValues` when a session's completion reminder arms.
- */
-export interface NotificationProjectionValue {
+/** A bounded summary of one completed turn, retained as the Host fold's `last`. */
+export interface NotificationTurnSummary {
   /** The turn number that last ended (0 before the first completed turn). */
   readonly turn: number
   /** Why it ended — the raw `TurnEndReason` kind; the client maps the five known kinds. */
@@ -30,12 +26,23 @@ export interface NotificationProjectionValue {
   readonly tools: readonly string[]
 }
 
+/**
+ * The host projection's wire payload. `activeTurn` disambiguates a historical
+ * last-completion baseline from the turn that just ended: it is the currently
+ * open turn, or 0 when no turn is open.
+ */
+export interface NotificationProjectionValue extends NotificationTurnSummary {
+  readonly activeTurn: number
+}
+
 /** Persistable Host fold state for the notification projection. */
 export interface NotificationProjectionState {
   /** The open turn's text and tool names; null outside a turn. */
   readonly openTurn: { readonly turn: number; readonly text: string; readonly tools: string[] } | null
   /** The last completed turn's summary; null before the first completion. */
-  readonly last: NotificationProjectionValue | null
+  readonly last: NotificationTurnSummary | null
+  /** Reference-stable wire value; text/tool deltas keep this object unchanged until turn/end. */
+  readonly wire: NotificationProjectionValue
 }
 
 /** One include/exclude keyword rule over a turn's title, reply text, and tool names. */
